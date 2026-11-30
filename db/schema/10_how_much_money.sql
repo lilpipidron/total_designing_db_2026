@@ -54,17 +54,19 @@ left join pay on
 	pay.m = months.m
 )
 select
-	to_char(m, 'YYYY-MM') as year_month,
-	sum_no_commission,
-	sum_with_commission,
-	commission,
-	lag(commission) over (
-	order by m) as prev_commission,
-	commission - lag(commission) over (
-	order by m) as commission_diff,
-	courier_pay,
-	commission - courier_pay as net_profit
-from
-	base
+    to_char(m, 'YYYY-MM') as year_month,
+    sum_no_commission,
+    sum_with_commission,
+    commission,
+    lag(commission) over (
 order by
-	m;
+	m) as prev_commission,
+    commission - lag(commission) over (
+order by
+	m) as commission_diff,
+    courier_pay,
+    commission - courier_pay as net_profit
+from
+    base
+order by
+    m;

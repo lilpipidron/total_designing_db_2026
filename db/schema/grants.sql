@@ -14,3 +14,17 @@ schema exts to inspector;
 
 grant execute on
 all functions in schema exts to inspector;
+
+grant usage on
+schema information_schema,
+pg_catalog to inspector;
+
+grant
+select
+on
+    all tables in schema information_schema,
+    pg_catalog to inspector;
+
+alter role inspector set
+search_path to kramskoi_food,
+exts;

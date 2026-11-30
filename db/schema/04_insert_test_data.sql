@@ -2,39 +2,20 @@ create or replace
 procedure insert_test_data(value int)
 language plpgsql as $$
 declare
-    v_categories uuid[];
 
-v_couriers uuid[];
+v_alphabet constant text := 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя';
 
-v_addresses uuid[];
-
-v_restaurants uuid[];
-
-v_clients uuid[];
-
-v_products uuid[];
-
-v_prices numeric[];
-
-v_c_hire date[];
-
-v_c_dismiss date[];
-
-v_os_orders uuid[];
-
-v_os_products uuid[];
-
-v_os_qty numeric[];
-
-v_orders uuid[];
+v_from date := (date_trunc('month', current_date) - interval '5 months')::date;
 
 v_courier_phone_base bigint;
 
-v_client_base bigint;
-
 v_client_phone_base bigint;
 
-v_from date := (date_trunc('month', current_date) - interval '5 months')::date;
+v_categories uuid[];
+
+v_addresses uuid[];
+
+v_clients uuid[];
 
 begin
     if value is null
@@ -42,520 +23,552 @@ or value < 1 then
         raise exception 'insert_test_data: value должен быть >= 1, получено %',
 value;
 end if;
+    lock table courier,
+client in share row exclusive mode;
+
+select
+    coalesce(max(substring(phone_number, 3)::bigint), 9000000000)
+into
+    v_courier_phone_base
+from
+    courier;
+
+select
+    coalesce(max(substring(phone_number, 3)::bigint), 9100000000)
+into
+    v_client_phone_base
+from
+    client;
 
 with ins as (
 insert
-	into
-		product_category (product_category_name)
-		select
-			substring(md5(random()::text), 1, 1 + floor(random() * 32)::int)
-		from
-			generate_series(1, value)
-        returning product_category_id
-    )
-    select
-	array_agg(product_category_id)
 into
-	v_categories
-from
-	ins;
-
+    product_category (product_category_name)
 select
-	coalesce(max(trim(substr(phone_number, 3))::bigint), 9000000000)
-    into
-	v_courier_phone_base
+    substring(repeat(v_alphabet, 5) from 1 + floor(random()* 33)::int for 1 + floor(random()* 100)::int)
 from
-	courier;
-
-with src as (
-select
-	g,
-	case
-		when g = 1 then 'свободен'::courier_status
-		else (enum_range(null::courier_status))[
-                            1 + floor(random() * cardinality(enum_range(null::courier_status)))::int]
-	end as st,
-	v_from + floor(random() * (current_date - v_from + 1))::int as hire
-from
-	generate_series(1, value) g
-    ),
-ins as (
-insert
-	into
-		courier (fio,
-		phone_number,
-		status,
-		hire_date,
-		dismissal_date,
-		coefficient)
-		select
-			substring(md5(random()::text), 1, 1 + floor(random() * 32)::int),
-			'+7' || (v_courier_phone_base + g)::text,
-			st,
-			hire,
-			case
-				when st = 'уволен'
-                    then hire + floor(random() * (current_date - hire + 1))::int
-			end,
-			0.1
-		from
-			src
-        returning courier_id,
-			hire_date,
-			dismissal_date
+    generate_series(1, value) as gs(n)
+    returning product_category_id
     )
-    select
-	array_agg(courier_id),
-	array_agg(hire_date),
-	array_agg(dismissal_date)
-    into
-	v_couriers,
-	v_c_hire,
-	v_c_dismiss
+select
+    array_agg(product_category_id)
+into
+    v_categories
 from
-	ins;
+    ins;
 
 with ins as (
 insert
-	into
-		address (street,
-		house_number,
-		apartment_office)
-		select
-			substring(md5(random()::text), 1, 1 + floor(random() * 32)::int),
-			(1 + floor(random() * 150))::int::text,
-			case
-				when random() < 0.3 then null
-				else (1 + floor(random() * 300))::int::text
-			end
-		from
-			generate_series(1, value * 5)
-        returning address_id
-    )
-    select
-	array_agg(address_id)
 into
-	v_addresses
-from
-	ins;
-
-with src as (
+    address (street,
+             house_number,
+             apartment_office)
 select
-	g,
-	time '06:00' + floor(random() * 6)::int * interval '1 hour' as ws
+    substring(repeat(v_alphabet, 5) from 1 + floor(random()* 33)::int for 1 + floor(random()* 100)::int),
+    substring(v_alphabet from 1 + floor(random()* 23)::int for 1 + floor(random()* 10)::int),
+    case
+        when random() >= 0.3 then
+            substring(v_alphabet from 1 + floor(random()* 23)::int for 1 + floor(random()* 10)::int)
+        end
 from
-	generate_series(1, value) g
-    ),
-ins as (
+    generate_series(1, value * 5) as gs(n)
+    returning address_id
+    )
+select
+    array_agg(address_id)
+into
+    v_addresses
+from
+    ins;
+
+create temporary table gen_couriers on
+commit drop as
+select
+    gs.n as seq,
+    exts.uuid_generate_v4() as courier_id,
+    case
+        when gs.n = 1 then 'свободен'::courier_status
+        else (enum_range(null::courier_status))[1 + floor(random()* cardinality(enum_range(null::courier_status)))::int]
+end as status,
+	v_from + floor(random()*(current_date-v_from + 1))::int as hire_date
+from
+	generate_series(1, value) as gs(n);
 insert
-	into
-		restaurant (restaurant_name,
-		address_id,
-		description,
-		work_start,
-		work_end,
-		company_details,
-		rating,
-		status)
-		select
-			substring(md5(random()::text), 1, 1 + floor(random() * 32)::int),
-			v_addresses[g],
-			case
-				when random() < 0.2 then null
-				else md5(random()::text)
-			end,
-			ws,
-			ws + (8 + floor(random() * 5)::int) * interval '1 hour',
-			md5(random()::text),
-			null,
-			(enum_range(null::restaurant_status))[
-                   1 + floor(random() * cardinality(enum_range(null::restaurant_status)))::int]
-		from
-			src
-        returning restaurant_id
-    )
-    select
-	array_agg(restaurant_id)
 into
-	v_restaurants
-from
-	ins;
-
+    courier (courier_id,
+             last_name,
+             first_name,
+             middle_name,
+             phone_number,
+             status,
+             hire_date,
+             dismissal_date)
 select
-	coalesce(max(substr(login, 6)::bigint), 0),
-	coalesce(max(trim(substr(phone_number, 3))::bigint), 9100000000)
-    into
-	v_client_base,
-	v_client_phone_base
+    courier_id,
+    substring(repeat(v_alphabet, 3) from 1 + floor(random()* 33)::int for 1 + floor(random()* 50)::int),
+    substring(repeat(v_alphabet, 3) from 1 + floor(random()* 33)::int for 1 + floor(random()* 50)::int),
+    substring(repeat(v_alphabet, 3) from 1 + floor(random()* 33)::int for 1 + floor(random()* 50)::int),
+    '+7' || (v_courier_phone_base + seq)::text,
+    status,
+    hire_date,
+    case
+        when status = 'уволен' then hire_date + floor(random()*(current_date-hire_date + 1))::int
+end
 from
-	client
+	gen_couriers;
+with ins as (
+insert
+into
+    client (login,
+            password,
+            phone_number)
+select
+    translate(replace(exts.uuid_generate_v4()::text, '-', ''), '0123456789abcdef', 'абвгдежзийклмноп') ||
+    substring(v_alphabet from 1 for floor(random()* 19)::int),
+    md5(random()::text),
+    '+7' || (v_client_phone_base + gs.n)::text
+from
+    generate_series(1, value) as gs(n)
+    returning client_id
+    )
+select
+    array_agg(client_id)
+into
+    v_clients
+from
+    ins;
+
+insert
+into
+    client_address (client_id,
+                    address_id)
+select
+    v_clients[(gs.n-1)%value + 1],
+    v_addresses[value + gs.n]
+from
+    generate_series(1, value * 4) as gs(n);
+
+insert
+into
+    client_address (client_id,
+                    address_id)
+select
+    v_clients[gs.n],
+    v_addresses[value + 1 + floor(random()* value * 4)::int]
+from
+    generate_series(1, value) as gs(n)
 where
-	login ~ '^user_[0-9]+$';
-
-with ins as (
-insert
-	into
-		client (login,
-		password,
-		phone_number)
-		select
-			'user_' || (v_client_base + g),
-			md5(random()::text),
-			'+7' || (v_client_phone_base + g)::text
-		from
-			generate_series(1, value) g
-        returning client_id
-    )
-    select
-	array_agg(client_id)
-into
-	v_clients
-from
-	ins;
-
-insert
-	into
-	client_address (client_id,
-	address_id)
-    select
-	v_clients[(i - 1) % value + 1],
-	v_addresses[value + i]
-from
-	generate_series(1, value * 4) i;
-
-insert
-	into
-	client_address (client_id,
-	address_id)
-    select
-	v_clients[g],
-	v_addresses[value + 1 + floor(random() * value * 4)::int]
-from
-	generate_series(1, value) g
-where
-	random() < 0.3
-    on
+    random() < 0.3 on
 	conflict do nothing;
-
-with src as materialized (
+create temporary table gen_restaurants on
+commit drop as
 select
-	g,
-	exts.uuid_generate_v4() as id,
-	round((150 + random() * 1350)::numeric, 2) as price
+    gs.n as seq,
+    exts.uuid_generate_v4() as restaurant_id,
+    time '06:00' + floor(random()* 6)::int * interval '1 hour' as work_start
 from
-	generate_series(1, value * 5) g
-    ),
-ins as (
-insert
-	into
-		product (product_id,
-		product_name,
-		product_category_id,
-		price,
-		restaurant_id,
-		photo_url,
-		rating,
-		status,
-		description)
-		select
-			id,
-			substring(md5(random()::text), 1, 1 + floor(random() * 32)::int),
-			v_categories[1 + floor(random() * cardinality(v_categories))::int],
-			price,
-			v_restaurants[(g - 1) % value + 1],
-			case
-				when random() < 0.3 then null
-				else 'https://cdn.foodexpress.ru/img/' || md5(random()::text) || '.jpg'
-			end,
-			null,
-			(enum_range(null::product_status))[
-                   1 + floor(random() * cardinality(enum_range(null::product_status)))::int],
-			case
-				when random() < 0.3 then null
-				else md5(random()::text)
-			end
-		from
-			src
-    )
-    select
-	array_agg(id order by g),
-	array_agg(price order by g)
-    into
-	v_products,
-	v_prices
-from
-	src;
+    generate_series(1, value) as gs(n);
 
-with o as materialized (
+create temporary table gen_products on
+commit drop as
 select
-	exts.uuid_generate_v4() as order_id,
-	1 + floor(random() * cardinality(v_couriers))::int as c,
-	1 + floor(random() * value * 4)::int as ca,
-	1 + floor(random() * value)::int as r,
-	1 + floor(random() * 5)::int as k,
-	floor(random() * 5)::int as s,
-	random() as ts_part,
-	case
-		when random() < 0.6 then 'доставлен'::order_status
-		else (enum_range(null::order_status))[
-                             1 + floor(random() * cardinality(enum_range(null::order_status)))::int]
-	end as st
+    gs.n as seq,
+    exts.uuid_generate_v4() as product_id,
+    r.restaurant_id,
+    round((150 + random()* 1350)::numeric, 2) as price
 from
-	generate_series(1, value * 5)
-    ),
-it as materialized (
+    generate_series(1, value * 5) as gs(n)
+        join gen_restaurants r on
+        r.seq = (gs.n-1)%value + 1;
+
+create temporary table gen_orders on
+commit drop as
+select
+    exts.uuid_generate_v4() as order_id,
+    1 + floor(random()* value)::int as courier_seq,
+    1 + floor(random()* value * 4)::int as address_seq,
+    1 + floor(random()* value)::int as restaurant_seq,
+    1 + floor(random()* 5)::int as item_count,
+    floor(random()* 5)::int as item_offset,
+    random() as ts_part,
+    case
+        when random() < 0.6 then 'доставлен'::order_status
+        else (enum_range(null::order_status))[1 + floor(random()* cardinality(enum_range(null::order_status)))::int]
+end as status
+from
+	generate_series(1, value * 5) as gs(n);
+
+create temporary table gen_items on
+commit drop as
+    with items as materialized (
 select
 	o.order_id,
-	o.r + ((o.s + t) % 5) * value as p,
-	1 + floor(random() * 3)::int as q
+	p.product_id,
+	p.price,
+	1 + floor(random()* 3)::int as quantity
 from
-	o
-cross join lateral generate_series(0, o.k - 1) t
+	gen_orders o
+cross join lateral generate_series(0, o.item_count-1) as gs(n)
+join gen_products p on
+	p.seq = o.restaurant_seq + ((o.item_offset + gs.n)%5)* value
     ),
-tot as materialized (
+totals as (
 select
 	order_id,
-	greatest(1, ceil(910 / sum(v_prices[p] * q)))::int as f,
-	sum(v_prices[p] * q) as amount
+	greatest(1, ceil(1000 / sum(price * quantity))) as factor
 from
-	it
+	items
+group by
+	order_id
+    )
+select
+    i.order_id,
+    i.product_id,
+    i.price,
+    i.quantity * t.factor as quantity
+from
+    items i
+        join totals t
+             using (order_id);
+
+create temporary table gen_order_data on
+commit drop as
+    with totals as (
+select
+	order_id,
+	sum(price * quantity) as order_amount
+from
+	gen_items
 group by
 	order_id
     ),
-d as (
+dates as (
 select
-	o.*,
-	tot.amount * tot.f as order_amount,
-	v_c_hire[o.c]::timestamp + o.ts_part * (
-                   least(coalesce((v_c_dismiss[o.c] + 1)::timestamp, localtimestamp), localtimestamp)
-                   - v_c_hire[o.c]::timestamp) as order_ts
-from
-	o
-join tot
-		using (order_id)
-    ),
-ins as (
-insert
-	into
-		"order" (order_id,
-		courier_id,
-		client_id,
-		address_id,
-		restaurant_id,
-		order_timestamp,
-		delivery_timestamp,
-		order_amount,
-		status,
-		pay_status,
-		description)
-		select
-			order_id,
-			v_couriers[c],
-			-- пара (клиент, адрес) по той же формуле, что и round-robin в client_address
-			v_clients[(ca - 1) % value + 1],
-			v_addresses[value + ca],
-			v_restaurants[r],
-			order_ts,
-			case
-				when st = 'доставлен'
-                    then least(order_ts + (20 + floor(random() * 70)::int) * interval '1 minute',
-                               localtimestamp)
-			end,
-			order_amount,
-			st,
-			case
-				st when 'создан' then 'ожидает'::order_pay_status
-				when 'отменён' then 'ошибка'::order_pay_status
-				else 'оплачен'::order_pay_status
-			end,
-			case
-				when random() < 0.2 then md5(random()::text)
-			end
-		from
-			d
-    )
-    select
-	array_agg(it.order_id),
-	array_agg(v_products[it.p]),
-	array_agg(it.q * tot.f)
-    into
-	v_os_orders,
-	v_os_products,
-	v_os_qty
-from
-	it
-join tot
-		using (order_id);
-
-insert
-	into
-	order_structure (order_id,
-	product_id,
-	quantity)
-    select
-	*
-from
-	unnest(v_os_orders, v_os_products, v_os_qty);
-
-v_orders := array(select distinct unnest(v_os_orders));
-
-insert
-	into
-	payment (order_id,
-	pay_type,
-	amount,
-	transaction_id,
-	payment_timestamp,
-	status)
-    select
 	o.order_id,
-	(enum_range(null::payment_type))[
-               1 + floor(random() * cardinality(enum_range(null::payment_type)))::int],
-	o.total_amount,
-	'txn_' || replace(exts.uuid_generate_v4()::text, '-', ''),
-	least(o.order_timestamp + (1 + floor(random() * 10)::int) * interval '1 minute',
-                 localtimestamp),
-	case
-		o.pay_status when 'оплачен' then 'успех'::payment_status
-		when 'ошибка' then 'ошибка'::payment_status
-		else 'в_обработке'::payment_status
-	end
+	c.courier_id,
+	v_clients[(o.address_seq-1)%value + 1] as client_id,
+	v_addresses[value + o.address_seq] as address_id,
+	r.restaurant_id,
+	t.order_amount,
+	o.status,
+	c.hire_date::timestamp + o.ts_part *
+                 (least(coalesce((c.dismissal_date + 1)::timestamp, localtimestamp), localtimestamp)-c.hire_date::timestamp) as order_timestamp
 from
-	"order" o
-where
-	o.order_id = any(v_orders);
+	gen_orders o
+join gen_couriers gc on
+	gc.seq = o.courier_seq
+join courier c on
+	c.courier_id = gc.courier_id
+join gen_restaurants r on
+	r.seq = o.restaurant_seq
+join totals t
+		using (order_id)
+    )
+select
+    d.*,
+    case
+        when status = 'доставлен' then
+            least(order_timestamp +(20 + floor(random()* 70)::int)* interval '1 minute', localtimestamp)
+        end as delivery_timestamp,
+    case
+        status when 'создан' then 'ожидает'::order_pay_status
+               when 'отменён' then 'ошибка'::order_pay_status
+               else 'оплачен'::order_pay_status
+        end as pay_status
+from
+    dates d;
 
-with ord as materialized (
+create temporary table gen_reviews on
+commit drop as
+    with candidates as (
 select
 	order_id,
-	client_id,
-	restaurant_id,
-	status,
-	coalesce(delivery_timestamp, order_timestamp) as ts
+	'заказ'::review_entity_type as entity_type,
+	order_id as entity_id
 from
-	"order"
-where
-	order_id = any(v_orders)
-    ),
-cand as (
-select
-	order_id,
-	'заказ'::review_entity_type as et,
-	order_id as eid
-from
-	ord
+	gen_order_data
 union all
 select
 	order_id,
 	'ресторан'::review_entity_type,
 	restaurant_id
 from
-	ord
+	gen_order_data
 union all
 select
-	u.o,
-	'блюдо'::review_entity_type,
-	u.p
-from
-	unnest(v_os_orders, v_os_products) u(o, p)
-    )
-    insert
-	into
-	review (client_id,
-	review_timestamp,
-	entity_id,
-	entity_type,
 	order_id,
-	description,
-	photo_url,
-	rating)
-    select
-	ord.client_id,
-	least(ord.ts + random() * interval '3 days', localtimestamp),
-	cand.eid,
-	cand.et,
-	cand.order_id,
-	case
-		when random() < 0.2 then null
-		else md5(random()::text)
-	end,
-	case
-		when random() < 0.7 then null
-		else 'https://cdn.foodexpress.ru/img/' || md5(random()::text) || '.jpg'
-	end,
-	1 + floor(random() * 5)::int
+	'блюдо'::review_entity_type,
+	product_id
 from
-	cand
-join ord
-		using (order_id)
+	gen_items
+    )
+select
+    o.client_id,
+    least(coalesce(o.delivery_timestamp, o.order_timestamp)+ random()* interval '3 days', localtimestamp) as review_timestamp,
+    c.entity_id,
+    c.entity_type,
+    c.order_id,
+    1 + floor(random()* 5)::int as rating
+from
+    candidates c
+        join gen_order_data o
+             using (order_id)
 order by
-	(ord.status = 'доставлен') desc,
-	random()
-limit value * 5;
-
-update
-	product p
-set
-	rating = a.r
+    (o.status = 'доставлен') desc,
+    random()
+    limit value * 5;
+insert
+into
+    restaurant (restaurant_id,
+                restaurant_name,
+                address_id,
+                description,
+                work_start,
+                work_end,
+                inn,
+                ogrn,
+                settlement_account,
+                rating,
+                status)
+select
+    r.restaurant_id,
+    substring(repeat(v_alphabet, 5) from 1 + floor(random()* 33)::int for 1 + floor(random()* 100)::int),
+    v_addresses[r.seq],
+    substring(repeat(v_alphabet, 17) from 1 + floor(random()* 33)::int for 1 + floor(random()* 500)::int),
+    r.work_start,
+    r.work_start +(8 + floor(random()* 5)::int)* interval '1 hour',
+    lpad(floor(random()* 10000000000)::bigint::text, 10, '0'),
+    lpad(floor(random()* 10000000000000)::bigint::text, 13, '0'),
+    lpad(floor(random()* 10000000000)::bigint::text, 10, '0') || lpad(floor(random()* 10000000000)::bigint::text, 10, '0'),
+    a.rating,
+    (enum_range(null::restaurant_status))[1 + floor(random()* cardinality(enum_range(null::restaurant_status)))::int]
 from
-	(
-	select
-		entity_id,
-		round(avg(rating), 2) as r
-	from
-		review
-	where
-		entity_type = 'блюдо'
-		and entity_id = any(v_products)
-	group by
-		entity_id) a
-where
-	p.product_id = a.entity_id;
-
-update
-	restaurant r
-set
-	rating = a.r
-from
-	(
-	select
-		entity_id,
-		round(avg(rating), 2) as r
-	from
-		review
-	where
-		entity_type = 'ресторан'
-		and entity_id = any(v_restaurants)
-	group by
-		entity_id) a
-where
-	r.restaurant_id = a.entity_id;
+    gen_restaurants r
+    left join (
+    select
+    entity_id,
+    round(avg(rating), 2) as rating
+    from
+    gen_reviews
+    where
+    entity_type = 'ресторан'
+    group by
+    entity_id) a
+on
+    a.entity_id = r.restaurant_id;
 
 insert
-	into
-	courier_pay (year,
-	month,
-	courier_id,
-	amount,
-	coefficient_used)
-    select
-	extract(year from g.m)::int,
-	extract(month from g.m)::int,
-	c.id,
-	round(0.1 * coalesce(sum(o.commission), 0), 2),
-	0.1
+into
+    product (product_id,
+             product_name,
+             product_category_id,
+             price,
+             restaurant_id,
+             photo_url,
+             rating,
+             status,
+             description)
+select
+    p.product_id,
+    substring(repeat(v_alphabet, 5) from 1 + floor(random()* 33)::int for 1 + floor(random()* 100)::int),
+    v_categories[1 + floor(random()* value)::int],
+    p.price,
+    p.restaurant_id,
+    case
+        when random() >= 0.3 then 'https://cdn.foodexpress.ru/img/' || p.product_id::text || '.jpg'
+        end,
+    a.rating,
+    (enum_range(null::product_status))[1 + floor(random()* cardinality(enum_range(null::product_status)))::int],
+	substring(repeat(v_alphabet, 17) from 1 + floor(random()* 33)::int for 1 + floor(random()* 500)::int)
 from
-	unnest(v_couriers, v_c_dismiss) c(id, dis)
-cross join generate_series(v_from::timestamp, date_trunc('month', localtimestamp),
-                               interval '1 month') g(m)
+    gen_products p
+    left join (
+    select
+    entity_id,
+    round(avg(rating), 2) as rating
+    from
+    gen_reviews
+    where
+    entity_type = 'блюдо'
+    group by
+    entity_id) a
+on
+    a.entity_id = p.product_id;
+
+insert
+into
+    "order" (order_id,
+             courier_id,
+             client_id,
+             address_id,
+             restaurant_id,
+             order_timestamp,
+             delivery_timestamp,
+             order_amount,
+             status,
+             pay_status,
+             description)
+select
+    order_id,
+    courier_id,
+    client_id,
+    address_id,
+    restaurant_id,
+    order_timestamp,
+    delivery_timestamp,
+    order_amount,
+    status,
+    pay_status,
+    case
+        when random() < 0.2 then substring(repeat(v_alphabet, 5) from 1 + floor(random()* 33)::int for 1 + floor(random()* 100)::int)
+        end
+from
+    gen_order_data;
+
+insert
+into
+    order_structure (order_id,
+                     product_id,
+                     quantity)
+select
+    order_id,
+    product_id,
+    quantity
+from
+    gen_items;
+
+insert
+into
+    payment (order_id,
+             pay_type,
+             amount,
+             transaction_id,
+             payment_timestamp,
+             status)
+select
+    o.order_id,
+    (enum_range(null::payment_type))[1 + floor(random()* cardinality(enum_range(null::payment_type)))::int],
+	o.total_amount,
+	translate(replace(o.order_id::text, '-', ''), '0123456789abcdef', 'абвгдежзийклмноп') ||
+               substring(repeat(v_alphabet, 2) from 1 for floor(random()* 33)::int),
+	least(o.order_timestamp +(1 + floor(random()* 10)::int)* interval '1 minute', localtimestamp),
+	case
+		o.pay_status when 'оплачен' then 'успех'::payment_status
+		when 'ошибка' then 'ошибка'::payment_status
+		else 'в_обработке'::payment_status
+end
+from
+	"order" o
+join gen_orders g on
+	g.order_id = o.order_id;
+
+insert
+into
+    review (client_id,
+            review_timestamp,
+            entity_id,
+            entity_type,
+            order_id,
+            description,
+            photo_url,
+            rating)
+select
+    client_id,
+    review_timestamp,
+    entity_id,
+    entity_type,
+    order_id,
+    case
+        when random() >= 0.2 then substring(repeat(v_alphabet, 17) from 1 + floor(random()* 33)::int for 1 + floor(random()* 500)::int)
+        end,
+    case
+        when random() >= 0.7 then 'https://cdn.foodexpress.ru/img/' || exts.uuid_generate_v4()::text || '.jpg'
+        end,
+    rating
+from
+    gen_reviews;
+-- Коэффициент месяца зависит от числа доставок предыдущего месяца.
+create temporary table gen_salary on
+commit drop as
+    with monthly as (
+select
+	c.courier_id,
+	gs.salary_month,
+	count(o.order_id) as delivery_count,
+	coalesce(sum(o.commission), 0) as commission
+from
+	gen_couriers gc
+join courier c on
+	c.courier_id = gc.courier_id
+cross join generate_series(v_from::timestamp, date_trunc('month', localtimestamp), interval '1 month') as gs(salary_month)
 left join "order" o on
-	o.courier_id = c.id
-	and o.status = 'доставлен'
-	and date_trunc('month', o.order_timestamp) = g.m
+	o.courier_id = c.courier_id
+		and o.status = 'доставлен'
+		and o.order_timestamp >= gs.salary_month
+		and o.order_timestamp < gs.salary_month + interval '1 month'
+	where
+		c.dismissal_date is null
+		or gs.salary_month <= date_trunc('month', c.dismissal_date)
+	group by
+		c.courier_id,
+		gs.salary_month
+    ),
+coefficients as (
+select
+	*,
+	case
+		when delivery_count <= 150 then 0.1
+		when delivery_count <= 250 then 0.2
+		when delivery_count <= 500 then 0.3
+		else 0.5
+	end as next_coefficient
+from
+	monthly
+    )
+select
+    *,
+    lag(next_coefficient, 1, 0.1) over (partition by courier_id
+order by
+	salary_month) as coefficient_used
+from
+    coefficients;
+
+insert
+into
+    courier_pay (year,
+                 month,
+                 courier_id,
+                 amount,
+                 coefficient_used)
+select
+    extract(year from salary_month)::int,
+    extract(month from salary_month)::int,
+    courier_id,
+    round(coefficient_used * commission, 2),
+    coefficient_used
+from
+    gen_salary;
+
+update
+    courier c
+set
+    coefficient = s.next_coefficient
+    from
+	gen_salary s
 where
-	c.dis is null
-	or g.m <= date_trunc('month', c.dis)
-group by
-	g.m,
-	c.id;
+    c.courier_id = s.courier_id
+  and c.status <> 'уволен'
+  and s.salary_month = date_trunc('month', localtimestamp)
+  and c.coefficient is distinct
+from
+    s.next_coefficient;
+
+drop table gen_salary,
+    gen_reviews,
+    gen_order_data,
+    gen_items,
+    gen_orders,
+    gen_products,
+    gen_restaurants,
+    gen_couriers;
 end $$;

@@ -11,44 +11,22 @@ procedure add_product(
 )
 language plpgsql as $$
 begin
-    if not exists (
-select
-	1
-from
-	restaurant
-where
-	restaurant_id = p_restaurant_id) then
-        raise exception 'Ресторан % не найден',
-p_restaurant_id;
-end if;
-
-if not exists (
-select
-	1
-from
-	product_category
-where
-	product_category_id = p_product_category_id) then
-        raise exception 'Категория % не найдена',
-p_product_category_id;
-end if;
-
 insert
-	into
-	product (product_name,
-	product_category_id,
-	price,
-	restaurant_id,
-	photo_url,
-	rating,
-	status,
-	description)
+into
+    product (product_name,
+             product_category_id,
+             price,
+             restaurant_id,
+             photo_url,
+             rating,
+             status,
+             description)
 values (p_name,
-p_product_category_id,
-p_price,
-p_restaurant_id,
-            p_photo_url,
-p_rating,
-p_status,
-p_description);
+        p_product_category_id,
+        p_price,
+        p_restaurant_id,
+        p_photo_url,
+        p_rating,
+        p_status,
+        p_description);
 end $$;

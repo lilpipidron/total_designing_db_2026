@@ -1,56 +1,84 @@
 create index if not exists review_entity_idx on
-review (entity_type,
-entity_id);
+    review (entity_type,
+    entity_id);
 
 create or replace
 function rating_change() returns trigger
 language plpgsql as $$
-begin
-    update
-	product p
-set
-	rating = (
-	select
-		round(avg(r.rating), 2)
-	from
-		review r
-	where
-		r.entity_type = 'блюдо'
-		and r.entity_id = p.product_id)
-where
-	(old.entity_type = 'блюдо'
-		and p.product_id = old.entity_id)
-	or (new.entity_type = 'блюдо'
-		and p.product_id = new.entity_id);
+declare
+v_type review_entity_type;
 
-update
-	restaurant t
-set
-	rating = (
-	select
-		round(avg(r.rating), 2)
-	from
-		review r
-	where
-		r.entity_type = 'ресторан'
-		and r.entity_id = t.restaurant_id)
+v_id uuid;
+
+v_rating numeric;
+
+begin
+for v_type,
+v_id in
+select
+    coalesce(new.entity_type, old.entity_type),
+    coalesce(new.entity_id, old.entity_id)
+union all
+select
+    old.entity_type,
+    old.entity_id
+    where
+	tg_op = 'UPDATE'
+	and (old.entity_type,
+	old.entity_id) is distinct
+from
+    (new.entity_type,
+    new.entity_id)
+    loop
+    if v_type = 'заказ' then
+    continue;
+end if;
+
+select
+    round(avg(r.rating), 2)
+into
+    v_rating
+from
+    review r
 where
-	(old.entity_type = 'ресторан'
-		and t.restaurant_id = old.entity_id)
-	or (new.entity_type = 'ресторан'
-		and t.restaurant_id = new.entity_id);
+    r.entity_type = v_type
+  and r.entity_id = v_id;
+
+if v_type = 'блюдо' then
+update
+    product
+set
+    rating = v_rating
+where
+    product_id = v_id
+  and rating is distinct
+from
+    v_rating;
+
+elsif v_type = 'ресторан' then
+update
+    restaurant
+set
+    rating = v_rating
+where
+    restaurant_id = v_id
+  and rating is distinct
+from
+    v_rating;
+end if;
+end loop;
 
 return null;
 end $$;
 
 create or replace
 trigger review_rating_trg
-after
+    after
 insert
 	or
 update
-	or
+    or
 delete
-	on
+on
 	review
-for each row execute function rating_change();
+    for each row execute function rating_change();

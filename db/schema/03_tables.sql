@@ -12,7 +12,9 @@ create table product_category (
 
 create table courier (
                          courier_id uuid primary key default exts.uuid_generate_v4(),
-                         fio varchar(150) not null,
+                         last_name varchar(50) not null,
+                         first_name varchar(50) not null,
+                         middle_name varchar(50) not null,
                          phone_number char(12) not null unique,
                          status courier_status not null,
                          hire_date date not null,
@@ -41,10 +43,12 @@ create table restaurant (
                             restaurant_id uuid primary key default exts.uuid_generate_v4(),
                             restaurant_name varchar(100) not null,
                             address_id uuid not null unique references address (address_id),
-                            description text,
+                            description text not null,
                             work_start time not null,
                             work_end time not null,
-                            company_details text not null,
+                            inn varchar(12) not null,
+                            ogrn varchar(15) not null,
+                            settlement_account varchar(20) not null,
                             rating numeric(3, 2) check (rating between 0 and 5),
                             status restaurant_status not null,
                             check (work_end > work_start)
@@ -54,12 +58,12 @@ create table product (
                          product_id uuid primary key default exts.uuid_generate_v4(),
                          product_name varchar(100) not null,
                          product_category_id uuid not null references product_category (product_category_id),
-                         price numeric(10, 2) not null check (price >= 0),
+                         price numeric(8, 2) not null check (price >= 0),
                          restaurant_id uuid not null references restaurant (restaurant_id),
                          photo_url text,
                          rating numeric(3, 2) check (rating between 0 and 5),
                          status product_status not null,
-                         description text
+                         description text not null
 );
 
 create table "order" (
